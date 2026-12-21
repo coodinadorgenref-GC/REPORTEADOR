@@ -84,7 +84,7 @@ async function subirVentasMotosObjetos(objetos) {
 }
 
 // ── Carga ──
-const vm = { cargado: false, cargando: false, error: '', filas: [], conCosto: false, tipo: 'TODAS' };
+const vm = { cargado: false, cargando: false, error: '', filas: [], conCosto: false, tipo: 'TODAS', sub: 'resumen', graf: 'unidades', agrupar: 'total', mes: 0, orden: 'unidades' };
 
 async function vmCargar() {
   if (vm.cargando || !sesion) return;
@@ -112,6 +112,7 @@ function vmAlCambiarVista(vista, sub) {
   if (!vm.cargado && !vm.cargando) vmCargar();
 }
 function vmSetTipo(t) { vm.tipo = t; vmRender(); }
+function vmSet(k, v) { vm[k] = k === 'mes' ? Number(v) : v; vmRender(); }
 
 // ── Vista ──
 function vmFiltradas() {
@@ -130,60 +131,123 @@ function vmSuma(filas) {
 }
 const vmU = n => Number(n || 0).toLocaleString('es-MX', { maximumFractionDigits: 0 });
 
+const vmBtn = (k, v, t) => `<button type="button" onclick="vmSet('${k}','${v}')" class="px-3 py-1.5 rounded-lg border text-xs font-medium ${vm[k] === v ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-300'}">${t}</button>`;
+const vmCard = (titulo, cuerpo, ctl) => `<div class="card space-y-2 vs-bloque"><div class="flex flex-wrap items-center justify-between gap-2"><h3 class="card-t">${titulo}</h3><div class="flex gap-2">${ctl || ''}</div></div>${cuerpo}</div>`;
+const vmZona = s => ZONA_POR_AGENCIA[s] || 'Otras';
+const vmAgrupa = (filas, f) => filas.reduce((o, r) => { (o[f(r)] || (o[f(r)] = [])).push(r); return o; }, {});
+// Proyección al cierre del mes con los días laborables de cada sucursal (mismo criterio que Refacciones).
+function vmProy(filas, mes) {
+  const A = new Date().getFullYear(), hoy = new Date(), ini = new Date(A, mes - 1, 1), fin = new Date(A, mes, 0);
+  const corte = new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() - CORTE_DIAS_ATRAS);
+  const p = { venta: 0, unidades: 0, diaria: 0 };
+  Object.entries(vmAgrupa(filas, r => r.sucursal)).forEach(([su, l]) => {
+    const t = vmSuma(l), dias = voDias(su, ini, fin), trans = fin <= corte ? dias : ini > corte ? 0 : voDias(su, ini, corte);
+    const k = trans > 0 ? dias / trans : 1;
+    p.venta += t.subtotal * k; p.unidades += t.unidades * k; p.diaria += trans > 0 ? t.subtotal / trans : 0;
+  });
+  return p;
+}
+function vmBarras(clave, etiquetas, series, dinero, horizontal) {
+  const color = textoGrafica(), grid = gridColor();
+  const valor = { beginAtZero: true, ticks: { color, precision: 0, callback: v => dinero ? fmtCompacto(v) : v }, grid: { color: grid } };
+  const nombre = { ticks: { color }, grid: { display: false } };
+  nuevoChart(clave, clave, { type: 'bar', data: { labels: etiquetas, datasets: series.map(s => Object.assign({ borderRadius: 4, maxBarThickness: 28 }, s)) },
+    options: { indexAxis: horizontal ? 'y' : 'x', responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { position: 'bottom', labels: { color } }, tooltip: { callbacks: { label: c => c.dataset.label + ': ' + (dinero ? fmtMoney(c.raw) : vmU(c.raw)) } } },
+      scales: horizontal ? { x: valor, y: nombre } : { x: nombre, y: valor } } });
+}
+
 function vmRender() {
-  const kp = document.getElementById('vm-kpis');
-  if (!kp) return;
+  const kp = document.getElementById('vm-kpis'), cu = document.getElementById('vm-cuerpo');
+  if (!kp || !cu) return;
   const aviso = document.getElementById('vm-aviso');
-  document.querySelectorAll('.tab-vm').forEach(b => {
-    const on = b.dataset.vm === vm.tipo;
+  [['.tab-vm', 'vm', vm.tipo], ['.tab-vms', 'vms', vm.sub]].forEach(([sel, d, val]) => document.querySelectorAll(sel).forEach(b => {
+    const on = b.dataset[d] === val;
     ['bg-blue-600', 'text-white', 'border-blue-600'].forEach(c => b.classList.toggle(c, on));
     ['bg-white', 'text-slate-600', 'border-slate-300'].forEach(c => b.classList.toggle(c, !on));
-  });
-  if (vm.error) { aviso.textContent = 'No se pudo armar Ventas › Motos: ' + vm.error; aviso.classList.remove('hidden'); }
-  else aviso.classList.add('hidden');
+  }));
+  aviso.textContent = vm.error ? 'No se pudo armar Ventas › Motos: ' + vm.error : '';
+  aviso.classList.toggle('hidden', !vm.error);
+  ['vmMes', 'vmRank'].forEach(c => { if (charts[c]) { charts[c].destroy(); delete charts[c]; } });
+  cu.innerHTML = '';
   if (vm.cargando && !vm.cargado) { kp.innerHTML = '<p class="card-s"><i class="fa-solid fa-spinner fa-spin"></i> Cargando ventas de motos…</p>'; return; }
   const anio = new Date().getFullYear(), filas = vmFiltradas(), T = vmSuma(filas), cab = vm.conCosto;
   if (!filas.length) {
-    kp.innerHTML = '<p class="card-s">' + (vm.cargado ? 'Sin ventas de motos para esta selección en ' + anio + '. Si ya subiste el reporte GCVEN02 (Configuración › Ventas), vuelve a subirlo para llenar esta pestaña.' : '') + '</p>';
-    ['vm-tabla-mes', 'vm-tabla-suc'].forEach(id => { document.getElementById(id).innerHTML = ''; });
-    ['vmChartUnid', 'vmChartVenta'].forEach(c => { if (charts[c]) { charts[c].destroy(); delete charts[c]; } });
+    kp.innerHTML = '<p class="card-s">' + (vm.cargado ? 'Sin ventas de motos para esta selección en ' + anio + '. Vuelve a subir el reporte GCVEN02 (Configuración › Ventas).' : '') + '</p>';
     return;
   }
-  const tarjeta = (t, v, s) => `<div class="card"><p class="card-s">${t}</p><p class="vo-big">${v}</p><p class="card-s">${s}</p></div>`;
-  kp.innerHTML = '<div class="grid grid-cols-2 lg:grid-cols-4 gap-3">'
-    + tarjeta('Unidades vendidas · ' + anio, vmU(T.unidades), vmU(T.moto) + ' motocicletas · ' + vmU(T.carro) + ' motocarros')
-    + tarjeta('Venta antes de IVA', voM(T.subtotal), 'Contado ' + voM(T.cont) + ' · Crédito ' + voM(T.cred))
-    + tarjeta('Precio promedio por unidad', T.unidades ? voM(T.subtotal / T.unidades) : '—', 'Venta ÷ unidades')
-    + (cab ? tarjeta('Margen', T.margen == null ? '—' : voPct(T.margen), 'Sobre renglones con costo') : tarjeta('A crédito', T.unidades ? voPct(T.credUn / T.unidades) : '—', 'De las unidades vendidas'))
-    + '</div>';
+  kp.innerHTML = '';
+  const porMes = vmAgrupa(filas, r => r.mes), nums = Object.keys(porMes).map(Number).sort((a, b) => a - b);
+  const mes = porMes[vm.mes] ? vm.mes : nums[nums.length - 1], mN = MESES_ES[mes - 1];
+  const delMes = porMes[mes], M = vmSuma(delMes), P = vmProy(delMes, mes);
+  const selMes = `<select onchange="vmSet('mes',this.value)" class="px-3 py-1.5 border border-slate-300 rounded-lg text-sm bg-white">${nums.map(n => `<option value="${n}" ${n === mes ? 'selected' : ''}>${MESES_ES[n - 1]} ${anio}</option>`).join('')}</select>`;
+  const mg = t => t.margen == null ? '—' : voPct(t.margen);
+  const extra = t => cab ? [mg(t)] : [];
 
-  // Por mes
-  const meses = {};
-  filas.forEach(r => { const m = meses[r.mes] || (meses[r.mes] = []); m.push(r); });
-  const nums = Object.keys(meses).map(Number).sort((a, b) => a - b);
-  const mS = nums.map(n => ({ n, t: vmSuma(meses[n]) }));
-  const colorTexto = textoGrafica(), grid = gridColor();
-  const opc = (prefijo) => ({ responsive: true, maintainAspectRatio: false,
-    plugins: { legend: { labels: { color: colorTexto } }, tooltip: { callbacks: { label: c => c.dataset.label + ': ' + (prefijo ? fmtMoney(c.parsed.y) : vmU(c.parsed.y)) } } },
-    scales: { x: { stacked: true, ticks: { color: colorTexto }, grid: { color: grid } }, y: { stacked: true, beginAtZero: true, ticks: { color: colorTexto, callback: v => prefijo ? fmtCompacto(v) : v }, grid: { color: grid } } } });
-  nuevoChart('vmChartUnid', 'vmChartUnid', { type: 'bar', data: { labels: mS.map(x => MESES_ES[x.n - 1]), datasets: [
-    { label: 'Motocicletas', data: mS.map(x => x.t.moto), backgroundColor: VM_COL.MOTOCICLETA, borderRadius: 4, maxBarThickness: 36 },
-    { label: 'Motocarros', data: mS.map(x => x.t.carro), backgroundColor: VM_COL.MOTOCARRO, borderRadius: 4, maxBarThickness: 36 }] }, options: opc(false) });
-  nuevoChart('vmChartVenta', 'vmChartVenta', { type: 'bar', data: { labels: mS.map(x => MESES_ES[x.n - 1]), datasets: [
-    { label: 'Contado / otros', data: mS.map(x => x.t.cont), backgroundColor: VM_COL.CONT, borderRadius: 4, maxBarThickness: 36 },
-    { label: 'Crédito', data: mS.map(x => x.t.cred), backgroundColor: VM_COL.CRED, borderRadius: 4, maxBarThickness: 36 }] }, options: opc(true) });
+  if (vm.sub === 'resumen') {
+    const stat = (ic, col, t, v) => `<div class="vo-stat"><span class="vo-stat-i" style="--c:${col}"><i class="fa-solid ${ic}" aria-hidden="true"></i></span><div class="min-w-0"><p class="vo-stat-t">${t}</p><p class="vo-stat-v">${v}</p></div></div>`;
+    const C = 2 * Math.PI * 48;
+    const aro = (t, v, col, sub) => `<div class="vo-aro"><div class="aro"><svg viewBox="0 0 120 120" aria-hidden="true"><circle class="aro-pista" cx="60" cy="60" r="48"/><circle class="aro-avance" cx="60" cy="60" r="48" style="stroke:${col}" stroke-dasharray="${(Math.max(0, Math.min(1, v || 0)) * C).toFixed(1)} ${C.toFixed(1)}"/></svg><span class="aro-v text-slate-900">${v == null ? '—' : voPct(v)}</span></div><p class="vo-aro-t">${t}</p><p class="card-s">${sub}</p></div>`;
+    kp.innerHTML = `<div class="vo-resumen"><div class="card kpi vo-main" style="--c:#d97706">
+      <div class="vo-main-top"><div class="min-w-0"><p class="card-s">Vendido (antes de IVA) · ${mN}</p><p class="vo-big">${voM(M.subtotal)}</p><p class="card-s"><b>${vmU(M.unidades)}</b> unidades · ${vmU(M.moto)} motocicletas · ${vmU(M.carro)} motocarros</p></div></div>
+      <div class="vo-stats">${stat('fa-calendar-day', '#0891b2', 'Venta diaria promedio', voM(P.diaria)) + stat('fa-chart-line', '#7c3aed', 'Venta proyectada', voM(P.venta)) + stat('fa-motorcycle', '#f97316', 'Unidades proyectadas', vmU(P.unidades))}</div></div>
+      <div class="card kpi vo-aros" style="--c:#d97706"><p class="card-s">Composición · ${mN}</p><div class="vo-aros-fila vo-aros-3">${aro('Contado', M.subtotal ? M.cont / M.subtotal : null, VM_COL.CONT, 'Contado y otros')}${aro('Crédito', M.subtotal ? M.cred / M.subtotal : null, VM_COL.CRED, 'Sobre la venta')}${cab ? aro('Margen', M.margen, '#6366f1', 'Utilidad ÷ venta') : ''}</div></div></div>`;
+    const din = vm.graf === 'venta', zonas = vm.agrupar === 'zona';
+    cu.innerHTML = `<div class="flex flex-wrap gap-2">${vmBtn('graf', 'unidades', 'Unidades por mes')}${vmBtn('graf', 'venta', 'Venta por mes')}</div>`
+      + vmCard('Historial de ventas ' + anio, '<div style="height:320px"><canvas id="vmMes"></canvas></div><div id="vm-tabla-mes" class="overflow-x-auto"></div>', vmBtn('agrupar', 'total', 'Total') + vmBtn('agrupar', 'zona', 'Por zona'));
+    const grupos = zonas ? [...new Set(filas.map(r => vmZona(r.sucursal)))] : ['Total'];
+    vmBarras('vmMes', nums.map(n => MESES_ES[n - 1]), grupos.map((g, i) => ({ label: g, backgroundColor: PALETA[i],
+      data: nums.map(n => { const t = vmSuma(porMes[n].filter(r => !zonas || vmZona(r.sucursal) === g)); return din ? t.subtotal : t.unidades; }) })), din);
+    const enc = ['Mes', 'Unidades', 'Motocicletas', 'Motocarros', 'Venta antes de IVA', 'Contado / otros', 'Crédito'].concat(cab ? ['Margen'] : []);
+    const celdas = (n, t) => [n, vmU(t.unidades), vmU(t.moto), vmU(t.carro), voM(t.subtotal), voM(t.cont), voM(t.cred)].concat(extra(t));
+    const tr = [];
+    [0, 1, 2, 3].forEach(q => {
+      const ms = nums.filter(n => Math.ceil(n / 3) === q + 1);
+      if (!ms.length) return;
+      tr.push(`<tr class="vt-tri"><td colspan="${enc.length}">Trimestre ${q + 1} · ${voTrim[q]}</td></tr>`);
+      ms.forEach(n => tr.push(voFila(celdas(MESES_ES[n - 1], vmSuma(porMes[n])))));
+      tr.push(voFila(celdas('Subtotal T' + (q + 1), vmSuma([].concat(...ms.map(n => porMes[n])))), true));
+    });
+    tr.push(voFila(celdas('Acumulado del año', T), true));
+    document.getElementById('vm-tabla-mes').innerHTML = voTabla(enc, tr);
+    return;
+  }
 
-  const cabMes = ['Mes', 'Unidades', 'Motocicletas', 'Motocarros', 'Venta antes de IVA', 'Contado / otros', 'Crédito'].concat(cab ? ['Margen'] : []);
-  const rMes = mS.map(x => voFila([MESES_ES[x.n - 1] + ' ' + anio, vmU(x.t.unidades), vmU(x.t.moto), vmU(x.t.carro), voM(x.t.subtotal), voM(x.t.cont), voM(x.t.cred)].concat(cab ? [x.t.margen == null ? '—' : voPct(x.t.margen)] : [])));
-  rMes.push(voFila(['Total ' + anio, vmU(T.unidades), vmU(T.moto), vmU(T.carro), voM(T.subtotal), voM(T.cont), voM(T.cred)].concat(cab ? [T.margen == null ? '—' : voPct(T.margen)] : []), true));
-  document.getElementById('vm-tabla-mes').innerHTML = voTabla(cabMes, rMes);
+  const porSuc = vmAgrupa(delMes, r => r.sucursal);
+  const campo = vm.orden === 'venta' ? 'subtotal' : 'unidades';
+  const rank = Object.keys(porSuc).map(s => ({ s, t: vmSuma(porSuc[s]), p: vmProy(porSuc[s], mes) })).sort((a, b) => b.t[campo] - a.t[campo]);
+  const orden = vmBtn('orden', 'unidades', 'Unidades') + vmBtn('orden', 'venta', 'Venta') + selMes;
+  const lienzo = `<div style="height:${Math.max(160, rank.length * 38 + 60)}px"><canvas id="vmRank"></canvas></div>`;
+  const grafRank = () => vmBarras('vmRank', rank.map(x => x.s), [{ label: campo === 'subtotal' ? 'Venta antes de IVA' : 'Unidades', data: rank.map(x => x.t[campo]), backgroundColor: COLOR_BASE }], campo === 'subtotal', true);
 
-  // Por sucursal
-  const sucs = {};
-  filas.forEach(r => { (sucs[r.sucursal] || (sucs[r.sucursal] = [])).push(r); });
-  const sS = Object.keys(sucs).map(s => ({ s, t: vmSuma(sucs[s]) })).sort((a, b) => b.t.unidades - a.t.unidades || b.t.subtotal - a.t.subtotal);
-  const cabSuc = ['Sucursal', 'Unidades', 'Motocicletas', 'Motocarros', 'Venta antes de IVA', '% de la venta'].concat(cab ? ['Margen'] : []);
-  const rSuc = sS.map(x => voFila([esc(x.s), vmU(x.t.unidades), vmU(x.t.moto), vmU(x.t.carro), voM(x.t.subtotal), T.subtotal ? voPct(x.t.subtotal / T.subtotal) : '—'].concat(cab ? [x.t.margen == null ? '—' : voPct(x.t.margen)] : [])));
-  rSuc.push(voFila(['Total', vmU(T.unidades), vmU(T.moto), vmU(T.carro), voM(T.subtotal), T.subtotal ? '100.0%' : '—'].concat(cab ? [T.margen == null ? '—' : voPct(T.margen)] : []), true));
-  document.getElementById('vm-tabla-suc').innerHTML = voTabla(cabSuc, rSuc);
+  if (vm.sub === 'sucursal') {
+    cu.innerHTML = vmCard('Ranking de ventas por agencia · ' + mN + ' ' + anio, lienzo + '<div id="vm-tabla-suc" class="overflow-x-auto"></div>', orden)
+      + vmCard('Venta por sucursal y trimestre', '<div id="vm-tabla-trim" class="overflow-x-auto"></div>')
+      + vmCard('Venta por agencia · meses del año en curso', '<div id="vm-tabla-ag" class="overflow-x-auto"></div>');
+    grafRank();
+    const celdas = (n, z, t, p) => [n, z, vmU(t.unidades), vmU(t.moto), vmU(t.carro), voM(t.subtotal), voM(p.diaria), voM(p.venta)].concat(extra(t));
+    const rows = [];
+    [...new Set(rank.map(x => vmZona(x.s)))].forEach(z => {
+      rank.filter(x => vmZona(x.s) === z).forEach(x => rows.push(voFila(celdas(esc(x.s), z, x.t, x.p))));
+      const l = delMes.filter(r => vmZona(r.sucursal) === z);
+      rows.push(voFila(celdas('Zona ' + z, '', vmSuma(l), vmProy(l, mes)), true));
+    });
+    rows.push(voFila(celdas('Total', '', M, P), true));
+    document.getElementById('vm-tabla-suc').innerHTML = voTabla(['Agencia', 'Zona', 'Unidades', 'Motocicletas', 'Motocarros', 'Venta antes de IVA', 'Venta diaria', 'Proyectada'].concat(cab ? ['Margen'] : []), rows);
+    const todas = vmAgrupa(filas, r => r.sucursal), sucs = Object.keys(todas).sort();
+    const celda = l => { const t = vmSuma(l); return l.length ? voM(t.subtotal) + '<div class="text-slate-400">' + vmU(t.unidades) + ' uds</div>' : '—'; };
+    const trim = (n, l, total) => voFila([n].concat([1, 2, 3, 4].map(q => celda(l.filter(r => Math.ceil(r.mes / 3) === q))), [celda(l)]), total);
+    document.getElementById('vm-tabla-trim').innerHTML = voTabla(['Agencia'].concat(voTrim.map((t, k) => 'T' + (k + 1) + ' ' + t), ['Año']), sucs.map(s => trim(esc(s), todas[s])).concat(trim('Total', filas, true)));
+    const fm = (n, l, total) => voFila([n].concat(sucs.map(s => celda(l.filter(r => r.sucursal === s))), [celda(l)]), total);
+    document.getElementById('vm-tabla-ag').innerHTML = voTabla(['Mes'].concat(sucs.map(esc), ['Total']), nums.map(n => fm(MESES_ES[n - 1], porMes[n])).concat(fm('Total', filas, true)));
+    return;
+  }
+
+  // Más vendidas: el resumen guardado solo trae tipo y sucursal, todavía no el modelo.
+  cu.innerHTML = '<p class="card-s text-amber-700">El ranking por modelo aún no está disponible: hoy solo se guarda el tipo de unidad y la sucursal.</p>'
+    + vmCard('Más vendidas por agencia · ' + mN + ' ' + anio, lienzo, orden)
+    + vmCard('Más vendidas por tipo de unidad', '<div id="vm-tabla-tipo" class="overflow-x-auto"></div>');
+  grafRank();
+  const tipos = Object.entries(vmAgrupa(delMes, r => r.tipo)).map(([k, l]) => ({ k, t: vmSuma(l) })).sort((a, b) => b.t[campo] - a.t[campo]);
+  document.getElementById('vm-tabla-tipo').innerHTML = voTabla(['Tipo', 'Unidades', 'Venta antes de IVA'].concat(cab ? ['Margen'] : []), tipos.map(x => voFila([VM_ET[x.k] || esc(x.k), vmU(x.t.unidades), voM(x.t.subtotal)].concat(extra(x.t)))));
 }
