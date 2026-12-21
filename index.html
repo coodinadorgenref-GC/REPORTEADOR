@@ -581,10 +581,9 @@
       </div></div>
 
       <!-- VENTAS: selector de subsección (Refacciones / Motos; Talleres en pausa) -->
-      <div id="tabs-ventas" class="hidden"><div class="tabs-inv-fila flex flex-wrap gap-2 text-sm font-medium">
+      <div id="tabs-ventas" class="hidden md:hidden"><div class="tabs-inv-fila flex flex-wrap gap-2 text-sm font-medium">
         <button data-sub="refacciones" onclick="cambiarVista('ventas','refacciones')" class="tab-inv px-4 py-2 rounded-lg border">Refacciones</button>
         <button data-sub="motos" onclick="cambiarVista('ventas','motos')" class="tab-inv px-4 py-2 rounded-lg border">Motos</button>
-        <button type="button" disabled title="Talleres está en pausa por ahora" class="px-4 py-2 rounded-lg border border-slate-200 text-slate-400 bg-slate-50 cursor-not-allowed">Talleres · en pausa</button>
       </div></div>
 
       <!-- PANEL GENERAL -->
@@ -945,6 +944,11 @@
       <!-- VENTAS › MOTOS -->
       <section id="vista-ventas-motos" class="hidden space-y-5">
         <p id="vm-aviso" class="text-xs text-amber-700 hidden"></p>
+        <div class="flex gap-2 text-sm font-medium">
+          <button type="button" data-vms="resumen" onclick="vmSet('sub','resumen')" class="tab-vms px-4 py-2 rounded-lg border">Resumen</button>
+          <button type="button" data-vms="sucursal" onclick="vmSet('sub','sucursal')" class="tab-vms px-4 py-2 rounded-lg border">Por sucursal</button>
+          <button type="button" data-vms="masvendidas" onclick="vmSet('sub','masvendidas')" class="tab-vms px-4 py-2 rounded-lg border">Más vendidas</button>
+        </div>
         <div class="flex flex-wrap items-center gap-2 text-xs font-medium">
           <span class="card-s">Mostrar:</span>
           <button type="button" data-vm="TODAS" onclick="vmSetTipo('TODAS')" class="tab-vm px-3 py-1.5 rounded-lg border">Todas</button>
@@ -952,13 +956,7 @@
           <button type="button" data-vm="MOTOCARRO" onclick="vmSetTipo('MOTOCARRO')" class="tab-vm px-3 py-1.5 rounded-lg border">Motocarros</button>
         </div>
         <div id="vm-kpis"></div>
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <div class="card space-y-2"><h3 class="card-t">Unidades vendidas por mes</h3><div style="height:260px"><canvas id="vmChartUnid"></canvas></div></div>
-          <div class="card space-y-2"><h3 class="card-t">Venta por mes (antes de IVA)</h3><div style="height:260px"><canvas id="vmChartVenta"></canvas></div></div>
-        </div>
-        <div class="card space-y-2"><h3 class="card-t">Detalle por mes</h3><div id="vm-tabla-mes" class="overflow-x-auto"></div></div>
-        <div class="card space-y-2"><h3 class="card-t">Por sucursal</h3><div id="vm-tabla-suc" class="overflow-x-auto"></div>
-          <p class="card-s">Cuenta contado, crédito y financiado. Todavía no hay objetivos de motos cargados, por eso aquí no aparece el cumplimiento.</p></div>
+        <div id="vm-cuerpo" class="space-y-5"></div>
       </section>
       <!-- TALLERES -->
       <section id="vista-talleres" class="hidden space-y-5">
@@ -1377,7 +1375,7 @@
 <nav id="nav-movil" class="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white border-t border-slate-200 flex" style="display:none; padding-bottom:env(safe-area-inset-bottom)"></nav>
   
 <script>  
-const APP_BUILD = 'Reporteador GC · v108 k2120 · 19-12-26';
+const APP_BUILD = 'Reporteador GC · v109 k2120 · 21-12-26';
 // v69: medidas reales del encabezado fijo y de la barra inferior, para que el panel de filtros quepa en la pantalla del celular.
 (function () {
   const z = document.getElementById('zona-fija'), n = document.getElementById('nav-movil');
@@ -5842,7 +5840,7 @@ function cierresRenderClasif() {
 })();
 </script>
 <script src="talleres.js?v=73"></script>
-<script src="ventas-motos.js?v=108"></script>
+<script src="ventas-motos.js?v=109"></script>
 <script src="exportar.js?v=73"></script>
 <script>
   if ('serviceWorker' in navigator) {
