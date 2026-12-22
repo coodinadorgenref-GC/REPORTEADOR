@@ -580,13 +580,6 @@
         <button data-sub="cierres" onclick="cambiarVista('inventario','cierres')" class="tab-inv px-4 py-2 rounded-lg border">Cierres mensuales</button>
       </div></div>
 
-      <!-- VENTAS: selector de subsección (Refacciones / Motos; Talleres en pausa) -->
-      <div id="tabs-ventas" class="hidden"><div class="tabs-inv-fila flex flex-wrap gap-2 text-sm font-medium">
-        <button data-sub="refacciones" onclick="cambiarVista('ventas','refacciones')" class="tab-inv px-4 py-2 rounded-lg border">Refacciones</button>
-        <button data-sub="motos" onclick="cambiarVista('ventas','motos')" class="tab-inv px-4 py-2 rounded-lg border">Motos</button>
-        <button type="button" disabled title="Talleres está en pausa por ahora" class="px-4 py-2 rounded-lg border border-slate-200 text-slate-400 bg-slate-50 cursor-not-allowed">Talleres · en pausa</button>
-      </div></div>
-
       <!-- PANEL GENERAL -->
       <section id="vista-general" class="hidden space-y-5">
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-5" id="g-kpis">
@@ -941,24 +934,6 @@
             </div>
           </div>
         </div>
-      </section>
-      <!-- VENTAS › MOTOS -->
-      <section id="vista-ventas-motos" class="hidden space-y-5">
-        <p id="vm-aviso" class="text-xs text-amber-700 hidden"></p>
-        <div class="flex flex-wrap items-center gap-2 text-xs font-medium">
-          <span class="card-s">Mostrar:</span>
-          <button type="button" data-vm="TODAS" onclick="vmSetTipo('TODAS')" class="tab-vm px-3 py-1.5 rounded-lg border">Todas</button>
-          <button type="button" data-vm="MOTOCICLETA" onclick="vmSetTipo('MOTOCICLETA')" class="tab-vm px-3 py-1.5 rounded-lg border">Motocicletas</button>
-          <button type="button" data-vm="MOTOCARRO" onclick="vmSetTipo('MOTOCARRO')" class="tab-vm px-3 py-1.5 rounded-lg border">Motocarros</button>
-        </div>
-        <div id="vm-kpis"></div>
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <div class="card space-y-2"><h3 class="card-t">Unidades vendidas por mes</h3><div style="height:260px"><canvas id="vmChartUnid"></canvas></div></div>
-          <div class="card space-y-2"><h3 class="card-t">Venta por mes (antes de IVA)</h3><div style="height:260px"><canvas id="vmChartVenta"></canvas></div></div>
-        </div>
-        <div class="card space-y-2"><h3 class="card-t">Detalle por mes</h3><div id="vm-tabla-mes" class="overflow-x-auto"></div></div>
-        <div class="card space-y-2"><h3 class="card-t">Por sucursal</h3><div id="vm-tabla-suc" class="overflow-x-auto"></div>
-          <p class="card-s">Cuenta contado, crédito y financiado. Todavía no hay objetivos de motos cargados, por eso aquí no aparece el cumplimiento.</p></div>
       </section>
       <!-- TALLERES -->
       <section id="vista-talleres" class="hidden space-y-5">
@@ -4060,7 +4035,7 @@ function renderVentaAgenciaMes(tablaId, ags) {
   const sumaN = arr => arr.some(v => v != null) ? arr.reduce((t, v) => t + (v || 0), 0) : null;
   if (!ags.length) { cont.innerHTML = '<p class="card-s">Sin agencias para mostrar con los filtros elegidos.</p>'; return; }
   // v97: BODEGA (unidad de negocio, no es agencia de motos) va entre BAJAJ VALLADOLID y CARABELA V1. Solo cuando se ven todas las agencias (sin filtro de zona/agencia ni vínculos de Gerente).
-  const conBodega = vf.ag === 'TODAS' && vf.zona === 'TODAS' && !agenciasVinculadas();
+  const conBodega = vf.familia === 'REF' && vf.ag === 'TODAS' && vf.zona === 'TODAS' && !agenciasVinculadas();
   const cols = conBodega ? ags.reduce((r, a) => r.concat(a === 'BAJAJ VALLADOLID' ? [a, 'BODEGA'] : [a]), []) : ags;
   const multi = cols.length > 1;
   const cab = ['Mes'].concat(cols.map(esc), multi ? ['Total'] : []);
@@ -4622,9 +4597,9 @@ function renderAvisoVentas() {
 //  RENDER GLOBAL
 // ════════════════════════════════════════════════════════════
 // v61 · Solo se dibuja la pestaña visible; las demás quedan "sucias" y se dibujan al abrirlas.
-const CLAVES_RENDER = ['general', 'inv-resumen', 'inv-sucursal', 'inv-sugerido', 'inv-cierres', 'ventas', 'ventas-motos'];
+const CLAVES_RENDER = ['general', 'inv-resumen', 'inv-sucursal', 'inv-sugerido', 'inv-cierres', 'ventas'];
 let _sucias = new Set();
-function claveVista() { return vistaActual === 'inventario' ? 'inv-' + (vistaSub || 'resumen') : (vistaActual === 'ventas' && vistaSub === 'motos') ? 'ventas-motos' : vistaActual; }
+function claveVista() { return vistaActual === 'inventario' ? 'inv-' + (vistaSub || 'resumen') : vistaActual; }
 function renderSeccion(k) {
   _sucias.delete(k);
   const base = filasFiltradasCrudas();
@@ -4649,8 +4624,6 @@ function renderSeccion(k) {
     try { renderCierres(); } catch (e) { console.error('Cierres:', e); }
   } else if (k === 'ventas') {
     renderVentasObjetivo();
-  } else if (k === 'ventas-motos') {
-    if (typeof vmRender === 'function') vmRender();
   }
 }
 function renderSiSucia() { const k = claveVista(); if (_sucias.has(k)) renderSeccion(k); }
@@ -4665,11 +4638,11 @@ function renderTodo() {
 const VISTAS = {
   general:    { titulo: 'Panel General', filtros: false, secciones: ['general'] },
   inventario: { titulo: 'Inventario', filtros: true, subs: { resumen: ['dashboard'], sucursal: ['inventario'], sugerido: ['sugerido'], cierres: ['cierres'] } },
-  ventas:     { titulo: 'Ventas', filtros: false, subDef: 'refacciones', subs: { refacciones: ['ventas'], motos: ['ventas-motos'] } },
+  ventas:     { titulo: 'Ventas', filtros: false, subDef: 'refacciones', subs: { refacciones: ['ventas'], motos: ['ventas'] } },
   talleres:   { titulo: 'Talleres', filtros: false, secciones: ['talleres'] },
   config:     { titulo: 'Configuración', filtros: false, secciones: ['config'] }
 };
-const TODAS_SECCIONES = ['general', 'dashboard', 'inventario', 'sugerido', 'cierres', 'ventas', 'ventas-motos', 'talleres', 'config'];
+const TODAS_SECCIONES = ['general', 'dashboard', 'inventario', 'sugerido', 'cierres', 'ventas', 'talleres', 'config'];
 const NAV_ACTIVO = ['nav-activo', 'text-white', 'font-medium'];
 // Color de cada pestaña = el de su sección en el índice del PDF (PDF_SECCIONES); Configuración, gris.
 function colorVista(k) { const c = PDF_SECCIONES[k] && PDF_SECCIONES[k].color; return c ? 'rgb(' + c.join(',') + ')' : '#64748b'; }
@@ -4821,6 +4794,7 @@ function cambiarVista(vista, sub) {
   let visibles = v.secciones;
   if (v.subs) { if (!v.subs[sub]) sub = v.subDef || 'resumen'; visibles = v.subs[sub]; }
   vistaSub = v.subs ? sub : '';
+  if (vista === 'ventas') { const fam = sub === 'motos' ? 'MOTOS' : 'REF'; if (vf.familia !== fam) { vf.familia = fam; mv.mesAbiertas.clear(); mv.agAbiertas.clear(); } _sucias.add('ventas'); }
   TODAS_SECCIONES.forEach(s => document.getElementById('vista-' + s).classList.toggle('hidden', !visibles.includes(s)));
   Object.keys(VISTAS).forEach(k => {
     const nav = document.getElementById('nav-' + k).classList;
@@ -4832,7 +4806,6 @@ function cambiarVista(vista, sub) {
     if (m) { m.classList.toggle('navm-activo', k === vista); m.classList.toggle('text-slate-500', k !== vista); }
   });
   document.getElementById('tabs-inventario').classList.toggle('hidden', vista !== 'inventario');
-  const tv = document.getElementById('tabs-ventas'); if (tv) tv.classList.toggle('hidden', vista !== 'ventas');
   const sv = document.getElementById('nav-sub-ventas'); if (sv) sv.classList.toggle('hidden', vista !== 'ventas');
   ['refacciones', 'motos'].forEach(k => { const el = document.getElementById('nav-sub-' + k); if (el) el.classList.toggle('nav-sub-activo', vista === 'ventas' && vistaSub === k); });
   document.querySelectorAll('.tab-inv').forEach(b => {
@@ -4844,7 +4817,7 @@ function cambiarVista(vista, sub) {
   const bf = document.getElementById('btn-filtros-rep'); if (bf) bf.classList.toggle('hidden', !verFiltros);
   const fgw = document.getElementById('fg-wrap'); if (fgw) fgw.classList.toggle('hidden', vista === 'config');   // v55: Configuración no lleva filtros
   cerrarPanelFiltros();
-  document.getElementById('titulo-vista').textContent = v.titulo;
+  document.getElementById('titulo-vista').textContent = v.titulo + (vista === 'ventas' ? (sub === 'motos' ? ' · Motos' : ' · Refacciones') : '');
   const cab = document.getElementById('cabecera-vista');
   if (cab) { cab.style.borderBottomWidth = '3px'; cab.style.borderBottomColor = colorVista(vista); }
   actualizarBadgeAgencia();

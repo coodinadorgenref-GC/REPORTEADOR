@@ -1,14 +1,16 @@
 /* ═══════════════════════════════════════════════════════════════════
-   ventas-motos.js — pestaña Ventas › Motos del Reporteador GC
-   Se carga DESPUÉS del script principal de index.html (usa sus funciones:
-   fmtMoney, esc, nuevoChart, voCanon, numERP, parseFechaVenta, fgAgencias,
-   voTabla, voFila, voM, voPct, MESES_ES, CLIENTES_EXCLUIDOS_VENTA, sesion, etc.).
+   ventas-motos.js — Ventas › Motos del Reporteador GC
+   Se carga DESPUÉS del script principal de index.html.
+
+   Motos usa EXACTAMENTE la misma pantalla de Refacciones (Resumen · Por sucursal · Más vendidas):
+   al entrar a Ventas › Motos, index.html pone vf.familia = 'MOTOS' y este archivo
+     · cambia los datos que lee esa pantalla (ventas por mes y agencia, objetivos, histórico) por los de motos,
+     · reemplaza «Más vendidas» por el ranking de modelos de motos.
 
    · Fuente: GCVEN02 - VENTAS EN GENERAL CON COSTO - TIMBRADO (el mismo archivo que se sube en Ventas).
    · Familias: 01-MOTOS/MOTOCICLETAS y 01-MOTOS/MOTOCARROS (también «Motocicletas» y «Motocarros»).
-   · Filtro APLICA: el de la hoja de Excel (devoluciones, estado FA, CANCUN, exclusiones de clientes…).
-     Aquí cuenta TODO lo demás: contado, crédito y financiado.
-   · Solo se sube el año en curso. Todavía no hay objetivos de motos: la vista muestra ventas, sin cumplimiento.
+   · Filtro APLICA: el de la hoja de Excel. Aquí cuenta TODO lo demás: contado, crédito y financiado.
+   · Solo se sube el año en curso. Todavía no hay objetivos de motos (OBJETIVO_MOTOS vacío).
    ═══════════════════════════════════════════════════════════════════ */
 
 // Clientes que no cuentan como venta de motos = los de refacciones + MOTODRIVE y MOTOTRANSP.
@@ -60,17 +62,18 @@ async function subirVentasMotosObjetos(objetos) {
     const suc = voCanon(row['SUCURSAL']);
     if (!suc) return;
     const v = vmNorm(row['VENTA']), venta = v === 'CONT' || v === 'CRED' ? v : 'OTRO';
-    const k = [suc, tipo, venta].join('|');
-    const a = m.acc[k] || (m.acc[k] = { sucursal: suc, tipo, venta, unidades: 0, subtotal: 0, costo: 0, ventaConCosto: 0, lineas: 0, _fol: new Set() });
+    const sku = String(row['CVE_PRODUCTO'] === undefined || row['CVE_PRODUCTO'] === null ? '' : row['CVE_PRODUCTO']).trim(), k = [suc, tipo, venta, sku].join('|');
+    const a = m.acc[k] || (m.acc[k] = { sucursal: suc, tipo, venta, sku, modelo: String(row['PRODUCTO'] || '').trim(), unidades: 0, subtotal: 0, costo: 0, ventaConCosto: 0, lineas: 0, _fol: new Set() });
     const cant = numERP(row['CANTIDAD']), sub = numERP(row['SUBTOTAL']), cu = numERP(row['COSTO']);
     a.unidades += cant; a.subtotal += sub; a.costo += cu * cant; if (cu > 0) a.ventaConCosto += sub;
+    if (!a.modelo) a.modelo = String(row['PRODUCTO'] || '').trim();
     a.lineas++; a._fol.add(String(row['FOLIO']).trim()); leidas++;
   });
   const meses = Object.values(porMes);
   if (!meses.length) return '';
   let guardados = 0;
   for (const m of meses) {
-    const registros = Object.values(m.acc).map(a => ({ sucursal: a.sucursal, tipo: a.tipo, venta: a.venta, unidades: a.unidades, subtotal: a.subtotal, costo: a.costo, ventaConCosto: a.ventaConCosto, lineas: a.lineas, folios: a._fol.size }));
+    const registros = Object.values(m.acc).map(a => ({ sucursal: a.sucursal, tipo: a.tipo, venta: a.venta, sku: a.sku, modelo: a.modelo, unidades: a.unidades, subtotal: a.subtotal, costo: a.costo, ventaConCosto: a.ventaConCosto, lineas: a.lineas, folios: a._fol.size }));
     const resp = await fetch(CATALOGO_API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' },
       body: JSON.stringify({ action: 'actualizarVentasMotosMensual', token: sesion.token, correo: sesion.correo, anio: m.anio, mes: m.mes, registros }) });
     const data = await leerRespuestaJSON(resp);
@@ -89,7 +92,7 @@ const vm = { cargado: false, cargando: false, error: '', filas: [], conCosto: fa
 async function vmCargar() {
   if (vm.cargando || !sesion) return;
   vm.cargando = true; vm.error = '';
-  vmRender();
+  vmRepintar();
   try {
     const resp = await fetch(CATALOGO_API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain' },
       body: JSON.stringify({ action: 'obtenerVentasMotos', correo: sesion.correo, token: sesion.token }) });
@@ -98,92 +101,130 @@ async function vmCargar() {
     if (!data.success) throw new Error((data.message || 'No se pudieron cargar las ventas de motos.') + (/no reconocida/i.test(data.message || '') ? ' Falta desplegar Ventas_motos.js y las dos líneas de doPost en Apps Script.' : ''));
     vm.filas = (data.filas || []).map(a => ({
       anio: Number(a[0]), mes: Number(a[1]), sucursal: voCanon(a[2]), tipo: String(a[3] || ''), venta: String(a[4] || ''),
-      unidades: Number(a[5]) || 0, subtotal: Number(a[6]) || 0, costo: Number(a[7]) || 0, vcc: Number(a[8]) || 0, lineas: Number(a[9]) || 0, folios: Number(a[10]) || 0
+      unidades: Number(a[5]) || 0, subtotal: Number(a[6]) || 0, costo: Number(a[7]) || 0, vcc: Number(a[8]) || 0, lineas: Number(a[9]) || 0, folios: Number(a[10]) || 0, sku: String(a[11] || ''), modelo: String(a[12] || '')
     }));
     vm.conCosto = !!data.conCosto && puedeVerCostos();
     vm.cargado = true;
   } catch (e) { vm.error = e.message || String(e); }
   vm.cargando = false;
-  vmRender();
+  vmRepintar();
 }
 
 function vmAlCambiarVista(vista, sub) {
   if (vista !== 'ventas' || sub !== 'motos') return;
   if (!vm.cargado && !vm.cargando) vmCargar();
 }
-function vmSetTipo(t) { vm.tipo = t; vmRender(); }
 
-// ── Vista ──
-function vmFiltradas() {
-  const anio = new Date().getFullYear(), g = (typeof fgAgencias === 'function') ? fgAgencias() : null;
-  return vm.filas.filter(r => r.anio === anio && (vm.tipo === 'TODAS' || r.tipo === vm.tipo) && (!g || g.has(r.sucursal)));
-}
-function vmSuma(filas) {
-  const t = { unidades: 0, subtotal: 0, costo: 0, vcc: 0, cred: 0, credUn: 0, cont: 0, moto: 0, carro: 0 };
-  filas.forEach(r => {
-    t.unidades += r.unidades; t.subtotal += r.subtotal; t.costo += r.costo; t.vcc += r.vcc;
-    if (r.venta === 'CRED') { t.cred += r.subtotal; t.credUn += r.unidades; } else t.cont += r.subtotal;   // todo lo que no es crédito (CONT y otros tipos de venta) va en «Contado»
-    if (r.tipo === 'MOTOCICLETA') t.moto += r.unidades; else if (r.tipo === 'MOTOCARRO') t.carro += r.unidades;
-  });
-  t.margen = vm.conCosto && t.vcc > 0 ? (t.vcc - t.costo) / t.vcc : null;
-  return t;
-}
-const vmU = n => Number(n || 0).toLocaleString('es-MX', { maximumFractionDigits: 0 });
+// ── Datos de motos con la misma forma que usa la pantalla de Refacciones ──
+let OBJETIVO_MOTOS = {};   // { 'AGENCIA': [12 meses, pesos antes de IVA] }. Aún sin objetivos de motos.
+function voAplicarObjetivosMotos(mapa) { Object.keys(mapa || {}).forEach(a => { if ((mapa[a] || []).some(v => Number(v) > 0)) OBJETIVO_MOTOS[voCanon(a)] = mapa[a].map(Number); }); if (vf.familia === 'MOTOS') vmRepintar(); }
 
-function vmRender() {
-  const kp = document.getElementById('vm-kpis');
-  if (!kp) return;
-  const aviso = document.getElementById('vm-aviso');
-  document.querySelectorAll('.tab-vm').forEach(b => {
-    const on = b.dataset.vm === vm.tipo;
-    ['bg-blue-600', 'text-white', 'border-blue-600'].forEach(c => b.classList.toggle(c, on));
-    ['bg-white', 'text-slate-600', 'border-slate-300'].forEach(c => b.classList.toggle(c, !on));
+function vmRepintar() { if (typeof _sucias !== 'undefined') _sucias.add('ventas'); if (vistaActual === 'ventas' && typeof renderSiSucia === 'function') renderSiSucia(); }
+
+// { 'AÑO-MES': { sucursal: { venta, cantidad, costo, ventaConCosto } } } — todo lo de motos (contado, crédito y financiado)
+function vmMesSuc() {
+  const out = {};
+  vm.filas.forEach(r => {
+    const o = out[r.anio + '-' + r.mes] || (out[r.anio + '-' + r.mes] = {});
+    const x = o[r.sucursal] || (o[r.sucursal] = { venta: 0, cantidad: 0, costo: 0, ventaConCosto: 0 });
+    x.venta += r.subtotal; x.cantidad += r.unidades; x.costo += r.costo; x.ventaConCosto += r.vcc;
   });
-  if (vm.error) { aviso.textContent = 'No se pudo armar Ventas › Motos: ' + vm.error; aviso.classList.remove('hidden'); }
-  else aviso.classList.add('hidden');
-  if (vm.cargando && !vm.cargado) { kp.innerHTML = '<p class="card-s"><i class="fa-solid fa-spinner fa-spin"></i> Cargando ventas de motos…</p>'; return; }
-  const anio = new Date().getFullYear(), filas = vmFiltradas(), T = vmSuma(filas), cab = vm.conCosto;
-  if (!filas.length) {
-    kp.innerHTML = '<p class="card-s">' + (vm.cargado ? 'Sin ventas de motos para esta selección en ' + anio + '. Si ya subiste el reporte GCVEN02 (Configuración › Ventas), vuelve a subirlo para llenar esta pestaña.' : '') + '</p>';
-    ['vm-tabla-mes', 'vm-tabla-suc'].forEach(id => { document.getElementById(id).innerHTML = ''; });
-    ['vmChartUnid', 'vmChartVenta'].forEach(c => { if (charts[c]) { charts[c].destroy(); delete charts[c]; } });
-    return;
+  return out;
+}
+
+const _rvoBase = renderVentasObjetivo, _mvBase = renderMasVendidas;
+renderVentasObjetivo = function () {
+  if (vf.familia !== 'MOTOS') return _rvoBase.apply(this, arguments);
+  // Se prestan a la pantalla de Refacciones los datos de motos y se devuelven los suyos al terminar.
+  const bak = { o: ventasObjMesSuc, r: ventasRankObj, hr: ventasHistRank, h: ventasHistorico, sr: mesesSinRef, sc: mesesSinCred, sb: mesesSinBajo }, objBak = Object.assign({}, OBJETIVO_VENTA);
+  try {
+    ventasObjMesSuc = vmMesSuc(); ventasRankObj = null; ventasHistRank = null; ventasHistorico = []; mesesSinRef = []; mesesSinCred = []; mesesSinBajo = [];
+    Object.keys(OBJETIVO_VENTA).forEach(k => { delete OBJETIVO_VENTA[k]; }); Object.assign(OBJETIVO_VENTA, OBJETIVO_MOTOS);
+    const res = _rvoBase.apply(this, arguments);
+    const av = document.getElementById('vo-aviso');
+    if (av) {
+      const msgs = [];
+      if (vm.error) msgs.push('No se pudieron cargar las ventas de motos: ' + vm.error);
+      else if (vm.cargando && !vm.cargado) msgs.push('Cargando ventas de motos…');
+      else if (!vm.filas.length) msgs.push('Todavía no hay ventas de motos cargadas: sube el reporte GCVEN02 en Configuración › Ventas.');
+      else if (!Object.keys(OBJETIVO_MOTOS).length) msgs.push('Todavía no hay objetivos de motos cargados: por ahora solo se muestran las ventas; el cumplimiento aparecerá cuando se carguen.');
+      msgs.push('Años anteriores de motos: pendientes de cargar (por ahora solo el año en curso).');
+      av.textContent = msgs.join(' '); av.classList.remove('hidden');
+    }
+    return res;
+  } finally {
+    ventasObjMesSuc = bak.o; ventasRankObj = bak.r; ventasHistRank = bak.hr; ventasHistorico = bak.h; mesesSinRef = bak.sr; mesesSinCred = bak.sc; mesesSinBajo = bak.sb;
+    Object.keys(OBJETIVO_VENTA).forEach(k => { delete OBJETIVO_VENTA[k]; }); Object.assign(OBJETIVO_VENTA, objBak);
   }
-  const tarjeta = (t, v, s) => `<div class="card"><p class="card-s">${t}</p><p class="vo-big">${v}</p><p class="card-s">${s}</p></div>`;
-  kp.innerHTML = '<div class="grid grid-cols-2 lg:grid-cols-4 gap-3">'
-    + tarjeta('Unidades vendidas · ' + anio, vmU(T.unidades), vmU(T.moto) + ' motocicletas · ' + vmU(T.carro) + ' motocarros')
-    + tarjeta('Venta antes de IVA', voM(T.subtotal), 'Contado ' + voM(T.cont) + ' · Crédito ' + voM(T.cred))
-    + tarjeta('Precio promedio por unidad', T.unidades ? voM(T.subtotal / T.unidades) : '—', 'Venta ÷ unidades')
-    + (cab ? tarjeta('Margen', T.margen == null ? '—' : voPct(T.margen), 'Sobre renglones con costo') : tarjeta('A crédito', T.unidades ? voPct(T.credUn / T.unidades) : '—', 'De las unidades vendidas'))
-    + '</div>';
+};
 
-  // Por mes
-  const meses = {};
-  filas.forEach(r => { const m = meses[r.mes] || (meses[r.mes] = []); m.push(r); });
-  const nums = Object.keys(meses).map(Number).sort((a, b) => a - b);
-  const mS = nums.map(n => ({ n, t: vmSuma(meses[n]) }));
-  const colorTexto = textoGrafica(), grid = gridColor();
-  const opc = (prefijo) => ({ responsive: true, maintainAspectRatio: false,
-    plugins: { legend: { labels: { color: colorTexto } }, tooltip: { callbacks: { label: c => c.dataset.label + ': ' + (prefijo ? fmtMoney(c.parsed.y) : vmU(c.parsed.y)) } } },
-    scales: { x: { stacked: true, ticks: { color: colorTexto }, grid: { color: grid } }, y: { stacked: true, beginAtZero: true, ticks: { color: colorTexto, callback: v => prefijo ? fmtCompacto(v) : v }, grid: { color: grid } } } });
-  nuevoChart('vmChartUnid', 'vmChartUnid', { type: 'bar', data: { labels: mS.map(x => MESES_ES[x.n - 1]), datasets: [
-    { label: 'Motocicletas', data: mS.map(x => x.t.moto), backgroundColor: VM_COL.MOTOCICLETA, borderRadius: 4, maxBarThickness: 36 },
-    { label: 'Motocarros', data: mS.map(x => x.t.carro), backgroundColor: VM_COL.MOTOCARRO, borderRadius: 4, maxBarThickness: 36 }] }, options: opc(false) });
-  nuevoChart('vmChartVenta', 'vmChartVenta', { type: 'bar', data: { labels: mS.map(x => MESES_ES[x.n - 1]), datasets: [
-    { label: 'Contado / otros', data: mS.map(x => x.t.cont), backgroundColor: VM_COL.CONT, borderRadius: 4, maxBarThickness: 36 },
-    { label: 'Crédito', data: mS.map(x => x.t.cred), backgroundColor: VM_COL.CRED, borderRadius: 4, maxBarThickness: 36 }] }, options: opc(true) });
-
-  const cabMes = ['Mes', 'Unidades', 'Motocicletas', 'Motocarros', 'Venta antes de IVA', 'Contado / otros', 'Crédito'].concat(cab ? ['Margen'] : []);
-  const rMes = mS.map(x => voFila([MESES_ES[x.n - 1] + ' ' + anio, vmU(x.t.unidades), vmU(x.t.moto), vmU(x.t.carro), voM(x.t.subtotal), voM(x.t.cont), voM(x.t.cred)].concat(cab ? [x.t.margen == null ? '—' : voPct(x.t.margen)] : [])));
-  rMes.push(voFila(['Total ' + anio, vmU(T.unidades), vmU(T.moto), vmU(T.carro), voM(T.subtotal), voM(T.cont), voM(T.cred)].concat(cab ? [T.margen == null ? '—' : voPct(T.margen)] : []), true));
-  document.getElementById('vm-tabla-mes').innerHTML = voTabla(cabMes, rMes);
-
-  // Por sucursal
-  const sucs = {};
-  filas.forEach(r => { (sucs[r.sucursal] || (sucs[r.sucursal] = [])).push(r); });
-  const sS = Object.keys(sucs).map(s => ({ s, t: vmSuma(sucs[s]) })).sort((a, b) => b.t.unidades - a.t.unidades || b.t.subtotal - a.t.subtotal);
-  const cabSuc = ['Sucursal', 'Unidades', 'Motocicletas', 'Motocarros', 'Venta antes de IVA', '% de la venta'].concat(cab ? ['Margen'] : []);
-  const rSuc = sS.map(x => voFila([esc(x.s), vmU(x.t.unidades), vmU(x.t.moto), vmU(x.t.carro), voM(x.t.subtotal), T.subtotal ? voPct(x.t.subtotal / T.subtotal) : '—'].concat(cab ? [x.t.margen == null ? '—' : voPct(x.t.margen)] : [])));
-  rSuc.push(voFila(['Total', vmU(T.unidades), vmU(T.moto), vmU(T.carro), voM(T.subtotal), T.subtotal ? '100.0%' : '—'].concat(cab ? [T.margen == null ? '—' : voPct(T.margen)] : []), true));
-  document.getElementById('vm-tabla-suc').innerHTML = voTabla(cabSuc, rSuc);
-}
+// ── Motos más vendidas (año en curso, antes de IVA): general y por agencia ──
+function vmSetTipo(t) { vm.tipo = t; renderMasVendidas(); }
+renderMasVendidas = function () {
+  if (vf.familia !== 'MOTOS') return _mvBase.apply(this, arguments);
+  const cont = document.getElementById('vs-masvendidas');
+  if (!cont) return;
+  const verC = vm.conCosto && puedeVerCostos();
+  if (!verC && mv.orden !== 'unidades') mv.orden = 'unidades';
+  const ags = voAgs(), set = new Set(ags), campo = { venta: 'venta', unidades: 'cant', costo: 'costo' }[mv.orden] || 'cant', anio = new Date().getFullYear();
+  const q = mv.q.trim().toLowerCase();
+  const rows = vm.filas.filter(r => r.anio === anio && set.has(r.sucursal) && r.sku && (vm.tipo === 'TODAS' || r.tipo === vm.tipo) && (!q || [r.sku, r.modelo].some(x => String(x || '').toLowerCase().indexOf(q) !== -1)));
+  const enc = (k, t, on, fn) => `<button type="button" onclick="${fn}" class="px-3 py-1 rounded-lg border text-xs font-medium ${on ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-600 border-slate-300'}">${t}</button>`;
+  const ctl = `<div class="flex flex-wrap items-center gap-2"><span class="card-s">Ordenar por</span>${verC ? enc('venta', 'Venta', mv.orden === 'venta', "mvSet('orden','venta')") : ''}${enc('unidades', 'Unidades', mv.orden === 'unidades', "mvSet('orden','unidades')")}${verC ? enc('costo', 'Costo', mv.orden === 'costo', "mvSet('orden','costo')") : ''}`
+    + `<select onchange="mvSet('n',this.value)" class="px-2 py-1 border border-slate-300 rounded-lg text-xs bg-white ml-2">${[10, 20, 50].map(n => `<option value="${n}" ${mv.n === n ? 'selected' : ''}>Top ${n}</option>`).join('')}</select></div>`;
+  const filtros = `<div class="flex flex-wrap items-center gap-2"><span class="card-s">Mostrar</span>${[['TODAS', 'Todas'], ['MOTOCICLETA', 'Motocicletas'], ['MOTOCARRO', 'Motocarros']].map(([k, t]) => enc(k, t, vm.tipo === k, `vmSetTipo('${k}')`)).join('')}`
+    + `<input id="mv-q" type="search" value="${esc(mv.q)}" oninput="mvBuscar(this.value)" placeholder="Buscar moto: clave o modelo" class="flex-1 min-w-[220px] px-3 py-1.5 border border-slate-300 rounded-lg text-sm bg-white">`
+    + `${q ? '<button type="button" onclick="mvLimpiar()" class="px-3 py-1 rounded-lg border border-slate-300 text-xs font-medium text-slate-600 bg-white">Limpiar búsqueda</button>' : ''}</div>`;
+  const enfoque = () => { if (mv.foco) { const el = document.getElementById('mv-q'); if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); } mv.foco = false; } };
+  const titulo = vf.ag !== 'TODAS' ? vf.ag : vf.zona !== 'TODAS' ? 'Zona ' + vf.zona : 'General · todas las agencias de motos';
+  if (!rows.length) {
+    cont.innerHTML = `<div class="card space-y-3"><h3 class="card-t">Motos más vendidas · ${esc(titulo)}</h3>${filtros}<p class="card-s">${vm.cargando && !vm.cargado ? 'Cargando…' : vm.filas.length && !vm.filas.some(r => r.sku) ? 'Falta volver a subir el reporte GCVEN02 en Configuración: las ventas de motos ya cargadas no traen el modelo.' : 'Sin ventas de motos para esta selección en ' + anio + '.'}</p></div>`;
+    if (charts.mvTop) { charts.mvTop.destroy(); delete charts.mvTop; }
+    enfoque(); return;
+  }
+  const agrega = lista => { const m = {}; lista.forEach(r => { const a = m[r.sku] || (m[r.sku] = { sku: r.sku, producto: r.modelo, tipo: r.tipo, cant: 0, venta: 0, costo: 0, vcc: 0, ags: new Set(), porAg: {}, porMes: {} });
+    if (!a.producto && r.modelo) a.producto = r.modelo;
+    a.cant += r.unidades; a.venta += r.subtotal; a.costo += r.costo; a.vcc += r.vcc; a.ags.add(r.sucursal);
+    const p = a.porAg[r.sucursal] || (a.porAg[r.sucursal] = { cant: 0, venta: 0, costo: 0 }); p.cant += r.unidades; p.venta += r.subtotal; p.costo += r.costo; a.porMes[r.mes] = (a.porMes[r.mes] || 0) + r.unidades; });
+    return Object.values(m).sort((x, y) => (y[campo] - x[campo]) || (y.venta - x.venta)); };
+  const lista = agrega(rows), top = lista.slice(0, mv.n), totV = lista.reduce((t, a) => t + a.venta, 0), totC = lista.reduce((t, a) => t + a.costo, 0), totU = lista.reduce((t, a) => t + a.cant, 0);
+  mv.listaTop = top.map(a => a.sku);
+  const multi = ags.length > 1, ncols = 6 + (verC ? 3 : 0) + (multi ? 1 : 0), U = n => Math.round(n).toLocaleString('es-MX');
+  const mg = a => a.vcc > 0 ? ((1 - a.costo / a.vcc) * 100).toFixed(1) + '%' : '—', corto = t => { t = String(t || ''); return t.length > 34 ? t.slice(0, 33) + '…' : t; };
+  const ult = new Date().getMonth() + 1;
+  const fila = (a, i) => {
+    const abierto = mv.agAbiertas.has(a.sku);
+    const celdaAg = multi ? `<td class="r"><button type="button" onclick="event.stopPropagation(); mvAgI(${i})" title="Ver qué agencias lo venden" class="px-2 py-0.5 rounded-md border text-xs font-medium ${abierto ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-blue-700 border-blue-300 hover:bg-blue-50'}">${a.ags.size} ${abierto ? '▲' : '▼'}</button></td>` : '';
+    let h = `<tr class="clic" onclick="mvMesI(${i})" title="Clic para ver las unidades por mes"><td class="r">${mv.mesAbiertas.has(a.sku) ? '▾' : '▸'} ${i + 1}</td><td>${esc(a.sku)}</td><td>${esc(a.producto)}</td><td>${esc(VM_ET[a.tipo] || a.tipo)}</td><td class="r">${U(a.cant)}</td>${verC ? `<td class="r">${fmtMoney(a.costo)}</td><td class="r font-medium">${fmtMoney(a.venta)}</td><td class="r">${mg(a)}</td>` : ''}${celdaAg}</tr>`;
+    if (multi && abierto) {
+      const chips = Object.keys(a.porAg).sort((x, y) => (a.porAg[y][campo] - a.porAg[x][campo]) || (a.porAg[y].venta - a.porAg[x].venta)).map(ag => { const p = a.porAg[ag];
+        return `<span class="inline-flex items-center gap-1.5 bg-white border border-blue-200 rounded-full px-3 py-1 text-xs text-slate-600"><b class="font-medium text-slate-800">${esc(ag)}</b> ${U(p.cant)} uds${verC ? ' · ' + fmtMoney(p.venta) : ''}</span>`; }).join('');
+      h += `<tr class="mv-ags"><td></td><td colspan="${ncols - 1}" class="td-chips"><div class="flex flex-wrap items-center gap-2 py-1"><span class="text-xs font-medium text-blue-700">Lo venden:</span>${chips}</div></td></tr>`;
+    }
+    if (mv.mesAbiertas.has(a.sku)) {
+      const chips = Array.from({ length: ult }, (_, j) => { const c = a.porMes[j + 1] || 0; return `<span class="inline-flex items-center gap-1.5 border ${c ? 'bg-white border-blue-200 text-slate-600' : 'bg-white border-slate-200 text-slate-400'} rounded-full px-3 py-1 text-xs"><b class="font-medium ${c ? 'text-slate-800' : ''}">${MESES_ES[j]}</b> ${U(c)} uds</span>`; }).join('');
+      h += `<tr class="mv-meses"><td></td><td colspan="${ncols - 1}" class="td-chips"><div class="flex flex-wrap items-center gap-2 py-1"><span class="text-xs font-medium text-blue-700">Unidades por mes ${anio}:</span>${chips}</div></td></tr>`;
+    }
+    return h;
+  };
+  const totVcc = lista.reduce((t, a) => t + a.vcc, 0), mgSel = totVcc > 0 ? ' · margen ' + ((1 - totC / totVcc) * 100).toFixed(1) + '%' : '';
+  let h = `<div class="card space-y-3 vs-bloque"><div class="flex flex-wrap items-center justify-between gap-2"><h3 class="card-t">Motos más vendidas · ${esc(titulo)}</h3>${ctl}</div>${filtros}`
+    + `<p class="card-s">Ventas de ${MESES_ES[0]}–${MESES_ES[ult - 1]} ${anio} (contado, crédito y financiado), antes de IVA. La gráfica y la tabla muestran los mismos ${top.length} modelos. Clic en una fila: unidades por mes.</p>`
+    + `<p class="card-s">Total de la selección: ${U(totU)} unidades en ${lista.length.toLocaleString('es-MX')} modelos${verC ? ' · ' + fmtMoney(totV) + ' de venta y ' + fmtMoney(totC) + ' de costo' + mgSel : ''}.</p>`
+    + `<div style="height:${Math.max(220, top.length * (mv.orden === 'unidades' ? 26 : 38) + 50)}px"><canvas id="mvChart"></canvas></div>`
+    + `<div class="tw"><table class="tb"><thead><tr><th class="r">#</th><th>Clave</th><th>Modelo</th><th>Tipo</th><th class="r" onclick="mvSet('orden','unidades')" style="cursor:pointer" title="Ordenar de mayor a menor">Unidades${mv.orden === 'unidades' ? ' ▼' : ''}</th>${verC ? `<th class="r" onclick="mvSet('orden','costo')" style="cursor:pointer" title="Ordenar de mayor a menor">Costo ($)${mv.orden === 'costo' ? ' ▼' : ''}</th><th class="r" onclick="mvSet('orden','venta')" style="cursor:pointer" title="Ordenar de mayor a menor">Venta ($)${mv.orden === 'venta' ? ' ▼' : ''}</th><th class="r">Margen</th>` : ''}${multi ? '<th class="r">Agencias</th>' : ''}</tr></thead><tbody>${top.map(fila).join('')}</tbody></table></div></div>`;
+  if (vf.ag === 'TODAS' && ags.length > 1) {
+    const bloques = ags.map(ag => { const l = agrega(rows.filter(r => r.sucursal === ag)).slice(0, 5); if (!l.length) return '';
+      return `<div class="card space-y-2"><h3 class="card-t">${esc(ag)}</h3><div class="tw"><table class="tb"><thead><tr><th>Clave · Modelo</th><th class="r">Unid.</th>${verC ? '<th class="r">Costo ($)</th><th class="r">Venta ($)</th>' : ''}</tr></thead><tbody>${l.map(a => `<tr><td>${esc(a.sku)} · ${esc(corto(a.producto))}</td><td class="r">${U(a.cant)}</td>${verC ? `<td class="r">${fmtMoney(a.costo)}</td><td class="r font-medium">${fmtMoney(a.venta)}</td>` : ''}</tr>`).join('')}</tbody></table></div></div>`; }).join('');
+    h += `<div class="space-y-3"><h3 class="card-t">Top 5 por agencia (ordenado por ${mv.orden})</h3><div class="grid grid-cols-1 lg:grid-cols-2 gap-5">${bloques}</div></div>`;
+  }
+  cont.innerHTML = h;
+  const esU = mv.orden === 'unidades';
+  nuevoChart('mvTop', 'mvChart', { type: 'bar', data: { labels: top.map(a => a.sku + ' · ' + corto(a.producto)), datasets: esU ? [{ label: 'Unidades', data: top.map(a => a.cant), backgroundColor: COLOR_BASE, borderRadius: 3, maxBarThickness: 18 }] : [
+      { label: 'Costo', data: top.map(a => a.costo), backgroundColor: '#cbd5e1', borderRadius: 3, maxBarThickness: 14 },
+      { label: 'Venta (antes de IVA)', data: top.map(a => a.venta), backgroundColor: COLOR_BASE, borderRadius: 3, maxBarThickness: 14 }] },
+    options: { indexAxis: 'y', responsive: true, maintainAspectRatio: false, interaction: { mode: 'index', axis: 'y', intersect: false },
+      plugins: { legend: { display: true, position: 'bottom' }, tooltip: { callbacks: { title: it => { const a = top[it[0].dataIndex]; return a.sku + ' · ' + a.producto; }, label: c => esU ? 'Unidades: ' + U(c.raw) : c.dataset.label + ': ' + fmtMoney(c.raw) } } },
+      scales: { x: { grid: { color: gridColor(), drawTicks: false }, border: { display: false }, ticks: { callback: v => esU ? U(v) : fmtCompacto(v) } }, y: { grid: { display: false }, ticks: { autoSkip: false } } } } });
+  enfoque();
+};
